@@ -1,0 +1,25 @@
+app = "hokkaido-travel-app"
+primary_region = "nrt"   # 東京リージョン
+
+[build]
+  # NEXT_PUBLIC_* はビルド時に埋め込みが必要なため build args で渡す
+  # fly secrets set で設定した値が自動で参照される
+  [build.args]
+    NEXT_PUBLIC_SUPABASE_URL    = ""   # fly secrets で上書きされる
+    NEXT_PUBLIC_SUPABASE_ANON_KEY = "" # fly secrets で上書きされる
+
+[http_service]
+  internal_port = 3000
+  force_https   = true
+  auto_stop_machines  = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type       = "connections"
+    hard_limit = 25
+    soft_limit = 20
+
+[[vm]]
+  size   = "shared-cpu-1x"
+  memory = "512mb"
