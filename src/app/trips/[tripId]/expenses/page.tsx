@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
+import { useParams } from "next/navigation";
 import { TripHeader } from "@/components/layout/trip-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +23,10 @@ import {
   ChevronDown,
   ChevronUp,
   Trash2,
+  Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { createClient } from "@/lib/supabase/client";
 
 // ── Types ─────────────────────────────────────────────────────────────
 type ExpCategory =
@@ -42,12 +45,12 @@ interface Person {
 
 interface Expense {
   id: string;
-  paidBy: string;
+  paidBy: string;      // person id (e.g. "iwamura")
   amount: number;
   description: string;
   category: ExpCategory;
   date: string;
-  splitAmong: string[];
+  splitAmong: string[]; // person ids
 }
 
 interface Settlement {
@@ -75,14 +78,6 @@ const CAT_META: Record<ExpCategory, { label: string; color: string }> = {
   other: { label: "その他", color: "bg-muted text-muted-foreground" },
 };
 
-const INITIAL_EXPENSES: Expense[] = [
-  { id: "e1", paidBy: "iwamura",   amount: 30000, description: "ホテル代（2泊分）",       category: "accommodation", date: "2026-08-10", splitAmong: ALL_IDS },
-  { id: "e2", paidBy: "ishibashi", amount: 4500,  description: "ランチ：スープカレー",    category: "food",          date: "2026-08-10", splitAmong: ALL_IDS },
-  { id: "e3", paidBy: "takahashi", amount: 12000, description: "移動費：レンタカー",      category: "transport",     date: "2026-08-11", splitAmong: ALL_IDS },
-  { id: "e4", paidBy: "iwamura",   amount: 6000,  description: "小樽運河クルーズ",        category: "activity",      date: "2026-08-11", splitAmong: ALL_IDS },
-  { id: "e5", paidBy: "ishibashi", amount: 7500,  description: "夜ごはん：ジンギスカン", category: "food",          date: "2026-08-12", splitAmong: ALL_IDS },
-];
-
 // ── Algorithm ─────────────────────────────────────────────────────────
 function computeBalances(people: Person[], expenses: Expense[]) {
   const paid: Record<string, number> = {};
@@ -103,7 +98,6 @@ function computeBalances(people: Person[], expenses: Expense[]) {
   }));
 }
 
-/** 精算ルートを最小化（Greedy法） */
 function computeSettlements(
   people: Person[],
   expenses: Expense[]
@@ -147,6 +141,20 @@ function computeSettlements(
   return result;
 }
 
+// ── DB row → Expense ──────────────────────────────────────────────────
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rowToExpense(row: any): Expense {
+  return {
+    id: row.id,
+    paidBy: row.payer_name ?? "",
+    amount: row.amount,
+    description: row.description,
+    category: (row.category as ExpCategory) ?? "other",
+    date: row.expense_date ?? "",
+    splitAmong: Array.isArray(row.split_names) ? row.split_names : ALL_IDS,
+  };
+}
+
 // ── Add Expense Sheet ─────────────────────────────────────────────────
 const selectCls =
   "h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring/50";
@@ -154,7 +162,7 @@ const selectCls =
 interface AddSheetProps {
   open: boolean;
   onClose: () => void;
-  onAdd: (e: Omit<Expense, "id">) => void;
+  onAdd: (e: Omit<Expense, "id">) => Promise<void>;
 }
 
 function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
@@ -164,17 +172,20 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
   const [category, setCategory] = useState<ExpCategory>("food");
   const [date, setDate] = useState("2026-08-10");
   const [splitAmong, setSplitAmong] = useState<string[]>(ALL_IDS);
+  const [saving, setSaving] = useState(false);
 
   const toggleSplit = (id: string) =>
     setSplitAmong((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const amt = parseInt(amount.replace(/,/g, ""), 10);
     if (!description.trim() || isNaN(amt) || amt <= 0 || splitAmong.length === 0) return;
-    onAdd({ paidBy, amount: amt, description: description.trim(), category, date, splitAmong });
+    setSaving(true);
+    await onAdd({ paidBy, amount: amt, description: description.trim(), category, date, splitAmong });
+    setSaving(false);
     setAmount("");
     setDescription("");
     onClose();
@@ -188,7 +199,6 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
         </SheetHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Amount */}
           <div className="space-y-1">
             <Label>金額（円）*</Label>
             <div className="relative">
@@ -207,7 +217,6 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
             </div>
           </div>
 
-          {/* Description */}
           <div className="space-y-1">
             <Label>内容 *</Label>
             <Input
@@ -217,7 +226,6 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
             />
           </div>
 
-          {/* Payer + Category */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label>支払った人</Label>
@@ -247,7 +255,6 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
             </div>
           </div>
 
-          {/* Date */}
           <div className="space-y-1">
             <Label>日付</Label>
             <Input
@@ -257,7 +264,6 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
             />
           </div>
 
-          {/* Split among */}
           <div className="space-y-2">
             <Label>割り勘メンバー</Label>
             <div className="grid grid-cols-2 gap-2">
@@ -294,9 +300,9 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
             <Button
               type="submit"
               className="flex-1"
-              disabled={!description.trim() || !amount || splitAmong.length === 0}
+              disabled={saving || !description.trim() || !amount || splitAmong.length === 0}
             >
-              記録する
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "記録する"}
             </Button>
           </SheetFooter>
         </form>
@@ -307,29 +313,88 @@ function AddExpenseSheet({ open, onClose, onAdd }: AddSheetProps) {
 
 // ── Main Page ─────────────────────────────────────────────────────────
 export default function ExpensesPage() {
-  const [expenses, setExpenses] = useState<Expense[]>(INITIAL_EXPENSES);
-  const [settlements, setSettlements] = useState<Settlement[]>(() =>
-    computeSettlements(PEOPLE, INITIAL_EXPENSES).map((s) => ({ ...s, settled: false }))
-  );
+  const { tripId } = useParams<{ tripId: string }>();
+  const supabase = createClient();
+
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const addExpense = (exp: Omit<Expense, "id">) => {
-    const newExp = { ...exp, id: crypto.randomUUID() };
-    const updated = [...expenses, newExp];
-    setExpenses(updated);
+  const refreshSettlements = useCallback((exps: Expense[]) => {
     setSettlements(
-      computeSettlements(PEOPLE, updated).map((s) => ({ ...s, settled: false }))
+      computeSettlements(PEOPLE, exps).map((s) => ({ ...s, settled: false }))
     );
-  };
+  }, []);
 
-  const deleteExpense = (id: string) => {
-    const updated = expenses.filter((e) => e.id !== id);
-    setExpenses(updated);
-    setSettlements(
-      computeSettlements(PEOPLE, updated).map((s) => ({ ...s, settled: false }))
-    );
-  };
+  // Fetch expenses from Supabase
+  useEffect(() => {
+    if (!tripId) return;
+    setLoading(true);
+    supabase
+      .from("expenses")
+      .select("*")
+      .eq("trip_id", tripId)
+      .order("date", { ascending: true })
+      .then(({ data, error }) => {
+        if (error) {
+          setError(error.message);
+        } else {
+          const exps = (data ?? []).map(rowToExpense);
+          setExpenses(exps);
+          refreshSettlements(exps);
+        }
+        setLoading(false);
+      });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tripId]);
+
+  const addExpense = useCallback(
+    async (exp: Omit<Expense, "id">) => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const { data, error } = await supabase
+        .from("expenses")
+        .insert({
+          trip_id: tripId,
+          paid_by: user.id,
+          payer_name: exp.paidBy,
+          amount: exp.amount,
+          description: exp.description,
+          category: exp.category,
+          expense_date: exp.date,
+          split_names: exp.splitAmong,
+        })
+        .select()
+        .single();
+
+      if (error) {
+        setError(error.message);
+        return;
+      }
+      const updated = [...expenses, rowToExpense(data)];
+      setExpenses(updated);
+      refreshSettlements(updated);
+    },
+    [supabase, tripId, expenses, refreshSettlements]
+  );
+
+  const deleteExpense = useCallback(
+    async (id: string) => {
+      const { error } = await supabase.from("expenses").delete().eq("id", id);
+      if (error) {
+        setError(error.message);
+        return;
+      }
+      const updated = expenses.filter((e) => e.id !== id);
+      setExpenses(updated);
+      refreshSettlements(updated);
+    },
+    [supabase, expenses, refreshSettlements]
+  );
 
   const toggleSettled = (idx: number) =>
     setSettlements((prev) =>
@@ -360,6 +425,12 @@ export default function ExpensesPage() {
 
       <div className="mx-auto w-full max-w-lg space-y-4 px-4 py-4">
 
+        {error && (
+          <div className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            {error}
+          </div>
+        )}
+
         {/* ─ Summary ───────────────────────────────────────────────── */}
         <div className="rounded-2xl bg-primary p-4 text-primary-foreground shadow-md">
           <div className="flex items-end justify-between">
@@ -377,23 +448,25 @@ export default function ExpensesPage() {
               </p>
             </div>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {(Object.entries(
-              expenses.reduce((acc, e) => {
-                acc[e.category] = (acc[e.category] ?? 0) + e.amount;
-                return acc;
-              }, {} as Record<string, number>)
-            ) as [ExpCategory, number][])
-              .sort(([, a], [, b]) => b - a)
-              .map(([cat, amt]) => (
-                <span
-                  key={cat}
-                  className="rounded-full bg-white/20 px-2 py-0.5 text-xs"
-                >
-                  {CAT_META[cat].label} ¥{amt.toLocaleString()}
-                </span>
-              ))}
-          </div>
+          {expenses.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {(Object.entries(
+                expenses.reduce((acc, e) => {
+                  acc[e.category] = (acc[e.category] ?? 0) + e.amount;
+                  return acc;
+                }, {} as Record<string, number>)
+              ) as [ExpCategory, number][])
+                .sort(([, a], [, b]) => b - a)
+                .map(([cat, amt]) => (
+                  <span
+                    key={cat}
+                    className="rounded-full bg-white/20 px-2 py-0.5 text-xs"
+                  >
+                    {CAT_META[cat].label} ¥{amt.toLocaleString()}
+                  </span>
+                ))}
+            </div>
+          )}
         </div>
 
         {/* ─ Balance board ─────────────────────────────────────────── */}
@@ -432,7 +505,11 @@ export default function ExpensesPage() {
                       : "text-muted-foreground"
                   )}
                 >
-                  {net > 0 ? `+¥${net.toLocaleString()}` : net < 0 ? `-¥${Math.abs(net).toLocaleString()}` : "精算済"}
+                  {net > 0
+                    ? `+¥${net.toLocaleString()}`
+                    : net < 0
+                    ? `-¥${Math.abs(net).toLocaleString()}`
+                    : "精算済"}
                 </p>
                 <p className="text-[10px] text-muted-foreground">
                   {net > 0 ? "受け取る" : net < 0 ? "支払う" : "ちょうど"}
@@ -455,9 +532,13 @@ export default function ExpensesPage() {
             )}
           </div>
           <div className="space-y-2">
-            {settlements.length === 0 ? (
+            {loading ? (
+              <div className="flex items-center justify-center py-6 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin" />
+              </div>
+            ) : settlements.length === 0 ? (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-sm text-emerald-700">
-                🎉 全員精算済みです！
+                🎉 {expenses.length === 0 ? "支出を記録してください" : "全員精算済みです！"}
               </div>
             ) : (
               settlements.map((s, i) => {
@@ -520,60 +601,70 @@ export default function ExpensesPage() {
 
           {logOpen && (
             <div className="mt-2 space-y-2">
-              {[...expenses]
-                .sort((a, b) => a.date.localeCompare(b.date))
-                .map((exp) => {
-                  const payer = personById[exp.paidBy];
-                  const cat = CAT_META[exp.category];
-                  return (
-                    <div
-                      key={exp.id}
-                      className="flex items-start gap-3 rounded-xl border border-border bg-card p-3 shadow-sm"
-                    >
-                      <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-muted text-xl">
-                        {payer.emoji}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="font-medium text-sm truncate">
-                            {exp.description}
-                          </p>
-                          <p className="flex-shrink-0 font-semibold text-sm">
-                            ¥{exp.amount.toLocaleString()}
-                          </p>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                          <span>{payer.name}が支払い</span>
-                          <span>•</span>
-                          <span
-                            className={cn(
-                              "rounded-full px-1.5 py-0.5 text-[10px]",
-                              cat.color
-                            )}
-                          >
-                            {cat.label}
-                          </span>
-                          <span>•</span>
-                          <span>{exp.splitAmong.length}人で割り勘</span>
-                          <span>•</span>
-                          <span className="text-[10px]">
-                            {new Date(exp.date).toLocaleDateString("ja-JP", {
-                              month: "short",
-                              day: "numeric",
-                            })}
-                          </span>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => deleteExpense(exp.id)}
-                        className="flex-shrink-0 rounded-lg p-1.5 text-muted-foreground/40 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                        aria-label="削除"
+              {loading ? (
+                <div className="flex items-center justify-center py-6 text-muted-foreground">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                </div>
+              ) : expenses.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+                  まだ支出がありません。「+」で記録しましょう。
+                </div>
+              ) : (
+                [...expenses]
+                  .sort((a, b) => a.date.localeCompare(b.date))
+                  .map((exp) => {
+                    const payer = personById[exp.paidBy];
+                    const cat = CAT_META[exp.category];
+                    return (
+                      <div
+                        key={exp.id}
+                        className="flex items-start gap-3 rounded-xl border border-border bg-card p-3 shadow-sm"
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-muted text-xl">
+                          {payer?.emoji ?? "👤"}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-medium text-sm truncate">
+                              {exp.description}
+                            </p>
+                            <p className="flex-shrink-0 font-semibold text-sm">
+                              ¥{exp.amount.toLocaleString()}
+                            </p>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                            <span>{payer?.name ?? exp.paidBy}が支払い</span>
+                            <span>•</span>
+                            <span
+                              className={cn(
+                                "rounded-full px-1.5 py-0.5 text-[10px]",
+                                cat.color
+                              )}
+                            >
+                              {cat.label}
+                            </span>
+                            <span>•</span>
+                            <span>{exp.splitAmong.length}人で割り勘</span>
+                            <span>•</span>
+                            <span className="text-[10px]">
+                              {new Date(exp.date).toLocaleDateString("ja-JP", {
+                                month: "short",
+                                day: "numeric",
+                              })}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => deleteExpense(exp.id)}
+                          className="flex-shrink-0 rounded-lg p-1.5 text-muted-foreground/40 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                          aria-label="削除"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    );
+                  })
+              )}
             </div>
           )}
         </section>

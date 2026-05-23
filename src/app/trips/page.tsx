@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import {
   CalendarDays,
   Users,
@@ -8,19 +9,7 @@ import {
   Snowflake,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-
-const DEMO_TRIPS = [
-  {
-    id: "demo",
-    name: "北海道旅行 2026",
-    description: "友人4人で行く夏の北海道！",
-    startDate: "2026-08-10",
-    endDate: "2026-08-15",
-    memberCount: 4,
-    areas: ["札幌", "小樽", "富良野"],
-    status: "upcoming" as const,
-  },
-];
+import { createClient } from "@/lib/supabase/server";
 
 const STATUS_LABEL: Record<string, { label: string; color: string }> = {
   upcoming: { label: "予定", color: "bg-primary/10 text-primary" },
@@ -37,7 +26,61 @@ function formatDateRange(start: string, end: string) {
   return `${fmt(s)} 〜 ${fmt(e)}（${nights}泊）`;
 }
 
-export default function TripsPage() {
+export default async function TripsPage() {
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) redirect("/login");
+
+  // Fetch trips the user is a member of
+  const { data: memberships } = await supabase
+    .from("trip_members")
+    .select("trip_id")
+    .eq("user_id", user.id);
+
+  const tripIds = (memberships ?? []).map((m) => m.trip_id);
+
+  let trips: {
+    id: string;
+    name: string;
+    description: string | null;
+    start_date: string | null;
+    end_date: string | null;
+    status: string;
+  }[] = [];
+
+  if (tripIds.length > 0) {
+    const { data } = await supabase
+      .from("trips")
+      .select("id, name, description, start_date, end_date, status")
+      .in("id", tripIds)
+      .order("start_date", { ascending: true });
+    trips = data ?? [];
+  }
+
+  // Auto-create the default Hokkaido trip if the user has none
+  if (trips.length === 0) {
+    const { data: newTrip } = await supabase
+      .from("trips")
+      .insert({
+        name: "北海道旅行 2026",
+        description: "友人3人で行く夏の北海道！",
+        start_date: "2026-08-10",
+        end_date: "2026-08-15",
+        created_by: user.id,
+        status: "upcoming",
+      })
+      .select()
+      .single();
+
+    if (newTrip) {
+      trips = [newTrip];
+    }
+  }
+
   return (
     <div className="flex min-h-dvh flex-col bg-background">
       {/* Header */}
@@ -59,24 +102,22 @@ export default function TripsPage() {
       {/* Content */}
       <main className="mx-auto w-full max-w-lg flex-1 px-4 py-5">
         <p className="mb-4 text-sm text-muted-foreground">
-          {DEMO_TRIPS.length}件の旅行プラン
+          {trips.length}件の旅行プラン
         </p>
 
         <ul className="space-y-3">
-          {DEMO_TRIPS.map((trip) => {
-            const status = STATUS_LABEL[trip.status];
+          {trips.map((trip) => {
+            const status = STATUS_LABEL[trip.status] ?? STATUS_LABEL.upcoming;
             return (
               <li key={trip.id}>
                 <Link
                   href={`/trips/${trip.id}/itinerary`}
                   className="group flex items-start gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm transition-all hover:border-primary/40 hover:shadow-md active:scale-[0.99]"
                 >
-                  {/* Icon */}
                   <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-2xl">
                     ⛄
                   </div>
 
-                  {/* Info */}
                   <div className="min-w-0 flex-1">
                     <div className="mb-1 flex items-center gap-2">
                       <span
@@ -88,23 +129,23 @@ export default function TripsPage() {
                     <h2 className="truncate font-semibold text-foreground">
                       {trip.name}
                     </h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {trip.description}
-                    </p>
+                    {trip.description && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {trip.description}
+                      </p>
+                    )}
 
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span className="flex items-center gap-1">
-                        <CalendarDays className="h-3.5 w-3.5" />
-                        {formatDateRange(trip.startDate, trip.endDate)}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Users className="h-3.5 w-3.5" />
-                        {trip.memberCount}人
-                      </span>
-                    </div>
+                    {trip.start_date && trip.end_date && (
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1">
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          {formatDateRange(trip.start_date, trip.end_date)}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="mt-2 flex flex-wrap gap-1">
-                      {trip.areas.map((area) => (
+                      {["札幌", "小樽", "富良野"].map((area) => (
                         <Badge
                           key={area}
                           variant="secondary"

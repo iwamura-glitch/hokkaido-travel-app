@@ -29,6 +29,7 @@ export type Database = {
           avatar_url?: string | null;
           updated_at?: string;
         };
+        Relationships: [];
       };
       trips: {
         Row: {
@@ -38,6 +39,7 @@ export type Database = {
           start_date: string | null;
           end_date: string | null;
           created_by: string;
+          status: string;
           created_at: string;
           updated_at: string;
         };
@@ -48,6 +50,7 @@ export type Database = {
           start_date?: string | null;
           end_date?: string | null;
           created_by: string;
+          status?: string;
           created_at?: string;
           updated_at?: string;
         };
@@ -56,8 +59,10 @@ export type Database = {
           description?: string | null;
           start_date?: string | null;
           end_date?: string | null;
+          status?: string;
           updated_at?: string;
         };
+        Relationships: [];
       };
       trip_members: {
         Row: {
@@ -77,6 +82,7 @@ export type Database = {
         Update: {
           role?: "owner" | "member";
         };
+        Relationships: [];
       };
       itinerary_items: {
         Row: {
@@ -132,6 +138,7 @@ export type Database = {
           sort_order?: number;
           updated_at?: string;
         };
+        Relationships: [];
       };
       todo_items: {
         Row: {
@@ -169,6 +176,7 @@ export type Database = {
           category?: TodoCategory;
           updated_at?: string;
         };
+        Relationships: [];
       };
       flights: {
         Row: {
@@ -210,6 +218,7 @@ export type Database = {
           booking_reference?: string | null;
           notes?: string | null;
         };
+        Relationships: [];
       };
       hotels: {
         Row: {
@@ -245,6 +254,7 @@ export type Database = {
           booking_reference?: string | null;
           notes?: string | null;
         };
+        Relationships: [];
       };
       packing_items: {
         Row: {
@@ -270,16 +280,19 @@ export type Database = {
           category?: PackingCategory;
           is_checked?: boolean;
         };
+        Relationships: [];
       };
       expenses: {
         Row: {
           id: string;
           trip_id: string;
           paid_by: string;
+          payer_name: string | null;
           amount: number;
           description: string;
           category: ExpenseCategory;
           expense_date: string;
+          split_names: Json | null;
           created_at: string;
           updated_at: string;
         };
@@ -287,21 +300,26 @@ export type Database = {
           id?: string;
           trip_id: string;
           paid_by: string;
+          payer_name?: string | null;
           amount: number;
           description: string;
           category?: ExpenseCategory;
           expense_date: string;
+          split_names?: Json | null;
           created_at?: string;
           updated_at?: string;
         };
         Update: {
           paid_by?: string;
+          payer_name?: string | null;
           amount?: number;
           description?: string;
           category?: ExpenseCategory;
           expense_date?: string;
+          split_names?: Json | null;
           updated_at?: string;
         };
+        Relationships: [];
       };
       expense_splits: {
         Row: {
@@ -322,6 +340,7 @@ export type Database = {
           amount?: number;
           is_settled?: boolean;
         };
+        Relationships: [];
       };
       timeline_posts: {
         Row: {
@@ -356,6 +375,7 @@ export type Database = {
           url?: string | null;
           updated_at?: string;
         };
+        Relationships: [];
       };
       post_reactions: {
         Row: {
@@ -372,9 +392,16 @@ export type Database = {
           emoji: string;
           created_at?: string;
         };
-        Update: never;
+        Update: {
+          emoji?: string;
+        };
+        Relationships: [];
       };
     };
+    Views: Record<string, never>;
+    Functions: Record<string, never>;
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
   };
 };
 
